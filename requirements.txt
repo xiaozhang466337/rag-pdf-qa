@@ -1,0 +1,2 @@
+dashscope==2.1.6
+pypdf==7.4.0

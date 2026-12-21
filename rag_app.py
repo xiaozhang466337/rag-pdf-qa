@@ -1,72 +1,82 @@
-import streamlit as st
-from langchain_community.document_loaders import PyPDFLoader
-from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_community.vectorstores import Chroma
-from langchain_community.embeddings import DashScopeEmbeddings
-from langchain_community.llms import DashScope
-from langchain.chains import RetrievalQA
 import os
+import dashscope
+from dashscope import TextEmbedding, Generation
+from pypdf import PdfReader
 
-# ========= 在这里填入你的通义千问API KEY =========
-os.environ["DASHSCOPE_API_KEY"] = "你的key放这里"
+# 读取环境变量里的密钥
+api_key = os.getenv("DASHSCOPE_API_KEY")
+if not api_key:
+    print("请先在PowerShell设置DATE_API_KEY环境变量！")
+    exit()
+dashscope.api_key = api_key
 
-# 页面配置
-st.set_page_config(page_title="PDF知识库问答RAG", layout="wide")
-st.title("📖 基于RAG的PDF文档问答助手")
+# 文本切分函数
+def split_text(text, chunk_size=500, overlap=80):
+    chunks = []
+    start = 0
+    while start < len(text):
+        end = start + chunk_size
+        chunks.append(text[start:end])
+        start = end - overlap
+    return chunks
 
-# 初始化embedding模型
-embedding = DashScopeEmbeddings(model="text-embedding-v2")
-# 大模型
-llm = DashScope(model_name="qwen-turbo")
+# 计算余弦相似度
+def cos_sim(vec1, vec2):
+    dot = sum(a*b for a,b in zip(vec1,vec2))
+    norm1 = sum(a*a for a in vec1)**0.5
+    norm2 = sum(a*a for a in vec2)**0.5
+    return dot/(norm1*norm2)
 
-# 文本分割器
-text_splitter = RecursiveCharacterTextSplitter(
-    chunk_size=500,
-    chunk_overlap=80,
-    length_function=len
-)
+# 向量化
+def get_embedding(text):
+    rsp = TextEmbedding.call(model=TextEmbedding.Models.text_embedding_v4, input=text)
+    print("rsp 的返回值：", rsp)
+    if rsp is None or rsp.output is None:
+        print("❌ embedding 接口调用失败！")
+        return None
+    return rsp.output['embeddings'][0]['embedding']
 
-# 上传PDF
-uploaded_file = st.file_uploader("上传PDF文件", type="pdf")
 
-if uploaded_file is not None:
-    # 保存临时pdf
-    with open("temp.pdf", "wb") as f:
-        f.write(uploaded_file.getbuffer())
-    st.success("PDF上传成功，正在解析文档...")
+# 加载PDF
+pdf_path = input("输入PDF完整路径：")
+reader = PdfReader(pdf_path)
+full_text = ""
+for page in reader.pages:
+    full_text += page.extract_text()
 
-    # 加载文档
-    loader = PyPDFLoader("temp.pdf")
-    docs = loader.load()
-    # 切分
-    split_docs = text_splitter.split_documents(docs)
-    st.info(f"文档切分为 {len(split_docs)} 个文本块")
+chunks = split_text(full_text)
+# 给所有块生成向量
+chunk_embeds = []
+for c in chunks:
+    chunk_embeds.append( (c, get_embedding(c)) )
 
-    # 构建向量库
-    vector_db = Chroma.from_documents(
-        documents=split_docs,
-        embedding=embedding,
-        persist_directory="./chroma_db"
+print("\n✅ PDF加载完成，可以提问，输入exit退出！")
+while True:
+    q = input("\n你的问题：")
+    if q.strip().lower() == "exit":
+        break
+    q_emb = get_embedding(q)
+    # 找最相似3块
+    score_list = []
+    for txt,emb in chunk_embeds:
+        score_list.append( (cos_sim(q_emb, emb), txt) )
+    score_list.sort(reverse=True)
+    top3 = [x[1] for x in score_list[:3]]
+    context = "\n".join(top3)
+
+    prompt = f"""基于下面文档回答，不要编造内容，不存在的问题就说不知道：
+# 【文档】
+# {context}
+# 【问题】
+#  {q}
+"""
+    resp = Generation.call(
+        model="qwen-flash",
+        messages=[{"role": "user", "content": prompt}],
+        result_format="message"
     )
-    retriever = vector_db.as_retriever(search_kwargs={"k": 3})
-
-    # 问答链
-    qa_chain = RetrievalQA.from_chain_type(
-        llm=llm,
-        chain_type="stuff",
-        retriever=retriever,
-        return_source_documents=True
-    )
-
-    # 提问框
-    question = st.text_input("请向文档提问：")
-    if question:
-        with st.spinner("正在检索文档并生成答案..."):
-            result = qa_chain({"query": question})
-            st.write("### ✅ 回答：")
-            st.write(result["result"])
-            with st.expander("查看检索到的原文片段"):
-                for doc in result["source_documents"]:
-                    st.write(doc.page_content)
-else:
-    st.info("请上传PDF文件开始使用")
+    print("raw:", resp)
+    if resp.status_code == 200 and resp.output:
+        print("回答：", resp.output.choices[0].message.content)
+    else:
+        print("调用失败", resp.code, resp.message)
