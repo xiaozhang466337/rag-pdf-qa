@@ -37,12 +37,28 @@ def get_embedding(text):
     return rsp.output['embeddings'][0]['embedding']
 
 
-# 加载PDF
-pdf_path = input("输入PDF完整路径：")
-reader = PdfReader(pdf_path)
+# 加载文档（支持 PDF / TXT / MD）
+doc_path = input("输入文档完整路径（支持 .pdf / .txt / .md）：")
+ext = os.path.splitext(doc_path)[1].lower()  # 取出扩展名并转为小写
 full_text = ""
-for page in reader.pages:
-    full_text += page.extract_text()
+
+if ext == ".pdf":
+    # PDF：用 PdfReader 逐页提取文字
+    reader = PdfReader(doc_path)
+    for page in reader.pages:
+        full_text += page.extract_text()
+elif ext in (".txt", ".md"):
+    # 纯文本 / Markdown：直接读整个文件
+    # 先按 UTF-8 读，失败则退回 GBK（兼容 Windows 记事本的旧编码）
+    try:
+        with open(doc_path, "r", encoding="utf-8") as f:
+            full_text = f.read()
+    except UnicodeDecodeError:
+        with open(doc_path, "r", encoding="gbk") as f:
+            full_text = f.read()
+else:
+    print("❌ 暂不支持该格式，目前支持：.pdf / .txt / .md")
+    exit()
 
 chunks = split_text(full_text)
 # 给所有块生成向量
@@ -50,7 +66,7 @@ chunk_embeds = []
 for c in chunks:
     chunk_embeds.append( (c, get_embedding(c)) )
 
-print("\n✅ PDF加载完成，可以提问，输入exit退出！")
+print("\n✅ 文档加载完成，可以提问，输入exit退出！")
 while True:
     q = input("\n你的问题：")
     if q.strip().lower() == "exit":
