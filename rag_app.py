@@ -81,10 +81,10 @@ while True:
     context = "\n".join(top3)
 
     prompt = f"""基于下面文档回答，不要编造内容，不存在的问题就说不知道：
-# 【文档】
-# {context}
-# 【问题】
-#  {q}
+【文档】
+{context}
+【问题】
+ {q}
 """
     resp = Generation.call(
         model="qwen-flash",
