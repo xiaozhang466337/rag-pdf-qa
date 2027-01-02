@@ -1,7 +1,9 @@
 """文档加载：支持 PDF / TXT / Markdown 三种格式。"""
 import os
 
+
 from pypdf import PdfReader
+from .exceptions import UnsupportedFormatError
 
 
 def load_document(path: str) -> str:
@@ -21,4 +23,4 @@ def load_document(path: str) -> str:
             with open(path, "r", encoding="gbk") as f:
                 return f.read()
 
-    raise ValueError(f"不支持的文档格式：{ext}，仅支持 .pdf / .txt / .md")
+    raise UnsupportedFormatError(f"不支持的文档格式：{ext}，仅支持 .pdf / .txt / .md")

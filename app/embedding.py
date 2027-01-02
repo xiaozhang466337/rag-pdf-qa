@@ -2,6 +2,7 @@
 from dashscope import TextEmbedding
 
 from . import config
+from .exceptions import EmbeddingError
 
 
 def get_embedding(text: str) -> list:
@@ -11,5 +12,5 @@ def get_embedding(text: str) -> list:
         input=text,
     )
     if rsp is None or rsp.output is None:
-        raise RuntimeError("Embedding 接口调用失败，请检查网络与 API Key")
+        raise EmbeddingError("Embedding 接口调用失败，请检查网络与 API Key")
     return rsp.output["embeddings"][0]["embedding"]

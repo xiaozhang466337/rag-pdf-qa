@@ -3,9 +3,12 @@ import os
 import tempfile
 from contextlib import asynccontextmanager
 
-from dashscope import Generation
-from fastapi import FastAPI,File,HTTPException,UploadFile,Depends
+from fastapi.responses import JSONResponse
 from . import auth,config,embedding,loader,models,retriever,splitter,store
+from . import exceptions
+
+from dashscope import Generation
+from fastapi import FastAPI,File,HTTPException,UploadFile,Depends,Request
 
 
 @asynccontextmanager
@@ -22,7 +25,13 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
-
+@app.exception_handler(exceptions.AppError)
+async def app_error(Request, exc: exceptions.AppError):
+    """把所有业务异常统一转成规范的 JSON 响应。"""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.message},
+    )
 
 @app.get("/health")
 def health():
@@ -59,7 +68,7 @@ def ask(req:models.AskRequest,_:None=Depends(auth.verify_api_key)):
     """提问：检索最相关片段 → 交给大模型生成回答。"""
     chunks = store.load_chunks(req.document_id)
     if not chunks:
-        raise HTTPException(status_code=404, detail="文档不存在或已被删除")
+        raise exceptions.DocumentNotFoundError("文档不存在或已被删除")
 
     q_emb = embedding.get_embedding(req.question)
     top = retriever.retrieve(q_emb, chunks, top_k=config.TOP_K)
@@ -80,8 +89,7 @@ def ask(req:models.AskRequest,_:None=Depends(auth.verify_api_key)):
         result_format="message",
     )
     if resp.status_code != 200 or not resp.output:
-        raise HTTPException(
-            status_code=500, detail=f"模型调用失败：{resp.code} {resp.message}"
+        raise exceptions.LLMError(f"模型调用失败：{resp.code} {resp.message}"
         )
 
     answer = resp.output.choices[0].message.content
